@@ -24,5 +24,14 @@ input[type=text],input[type=number],textarea{font:inherit;color:var(--txt);backg
 #nav button{flex:1;background:none;color:var(--mut);font-size:14px}
 #nav button.act{color:var(--acc);font-weight:700}
 .timer{position:sticky;top:0;background:var(--card2);border-radius:14px;padding:10px;margin-bottom:12px;z-index:5}
-.big{font-size:28px;font-weight:700;text-align:center}
+.big{font-size:60px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;line-height:1.1}
+.timer button{min-height:56px;font-size:18px;font-weight:600}
+.stat{font-size:34px;font-weight:700}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;text-align:center}
+.day{aspect-ratio:1;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px;background:var(--card2)}
+.day small{font-size:10px;font-weight:700}
+.day.tr{background:var(--acc);color:#04210f;font-weight:700}
+.day.td{outline:2px solid #fff;outline-offset:1px}
+.spark{width:100%;height:80px;margin:8px 0}
+input[type=checkbox]{accent-color:var(--acc)}
 .pr{color:var(--acc);font-weight:700}

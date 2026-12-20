@@ -8,20 +8,49 @@ function defaults(){return{plans:[
 {id:'D',name:'D',title:'Dehnung & Beweglichkeit',exercises:[]}],
 sessions:[],draft:null,nextOverride:null}}
 let S=JSON.parse(localStorage.getItem(KEY)||'null')||defaults();
+S.plans.forEach(p=>{if(p.id==='D'&&p.optional===undefined)p.optional=true});S.goal=S.goal||3;
 const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 let view='home',editPlan=null,timer={end:0,iv:null};
 const $=s=>document.querySelector(s),app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=n=>String(n).replace('.',',');
-const today=()=>new Date().toISOString().slice(0,10);
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const today=()=>ymd(new Date());
 const de=d=>new Date(d+'T12:00').toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'});
 const plan=id=>S.plans.find(p=>p.id===id);
 function suggested(){
  if(S.nextOverride&&plan(S.nextOverride))return S.nextOverride;
- const l=S.sessions[S.sessions.length-1];
- if(!l)return S.plans[0]?.id;
- const i=S.plans.findIndex(p=>p.id===l.planId);
- return S.plans[(i+1)%S.plans.length]?.id;}
+ const core=S.plans.filter(p=>!p.optional);if(!core.length)return S.plans[0]?.id;
+ const l=[...S.sessions].reverse().find(s=>core.some(p=>p.id===s.planId));
+ if(!l)return core[0].id;
+ const i=core.findIndex(p=>p.id===l.planId);
+ return core[(i+1)%core.length].id;}
+function weekKey(s){const d=new Date(s+'T12:00');d.setDate(d.getDate()-((d.getDay()+6)%7));return ymd(d)}
+function streakInfo(){const c={};S.sessions.forEach(s=>{const k=weekKey(s.date);c[k]=(c[k]||0)+1});
+ const g=S.goal||3,w=weekKey(today()),cur=c[w]||0;let n=cur>=g?1:0;const d=new Date(w+'T12:00');
+ for(;;){d.setDate(d.getDate()-7);if((c[ymd(d)]||0)>=g)n++;else break}
+ return{streak:n,cur}}
+let cal=(()=>{const n=new Date();return{y:n.getFullYear(),m:n.getMonth()}})();
+function calMove(x){cal.m+=x;if(cal.m<0){cal.m=11;cal.y--}if(cal.m>11){cal.m=0;cal.y++}render()}
+function calHtml(){
+ const first=new Date(cal.y,cal.m,1),off=(first.getDay()+6)%7,days=new Date(cal.y,cal.m+1,0).getDate();
+ const map={};S.sessions.forEach(s=>{(map[s.date]=map[s.date]||[]).push(plan(s.planId)?.name||'•')});
+ let c='';for(let i=0;i<off;i++)c+='<div></div>';
+ for(let d=1;d<=days;d++){const k=`${cal.y}-${String(cal.m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,t=map[k];
+  c+=`<div class="day ${t?'tr':''} ${k===today()?'td':''}">${d}${t?`<small>${esc(t.join(''))}</small>`:''}</div>`}
+ return `<div class="card"><div class="row"><button class="fix" onclick="calMove(-1)">‹</button><b style="text-align:center">${first.toLocaleDateString('de-DE',{month:'long',year:'numeric'})}</b><button class="fix" onclick="calMove(1)">›</button></div><div class="cal">${['Mo','Di','Mi','Do','Fr','Sa','So'].map(x=>`<div class="mut">${x}</div>`).join('')}${c}</div></div>`}
+let progEx='';
+function progHtml(){
+ const names=[...new Set(S.sessions.flatMap(s=>s.entries.filter(e=>e.unit==='kg'&&+e.weight>0).map(e=>e.name)))];
+ if(!names.length)return '';
+ if(!names.includes(progEx))progEx=names[0];
+ const pts=S.sessions.map(s=>{const e=s.entries.find(e=>e.name===progEx&&+e.weight>0);return e?+e.weight:null}).filter(x=>x!==null).slice(-12);
+ const mx=Math.max(...pts),mn=Math.min(...pts),r=(mx-mn)||1;
+ const xy=pts.map((w,i)=>[pts.length>1?10+i*280/(pts.length-1):150,70-(w-mn)/r*60]);
+ const df=pts[pts.length-1]-pts[0];
+ return `<div class="card"><b>Fortschritt</b><select class="full" style="margin:8px 0" onchange="progEx=this.value;render()">${names.map(n=>`<option value="${esc(n)}" ${n===progEx?'selected':''}>${esc(n)}</option>`).join('')}</select>
+ <svg viewBox="0 0 300 80" class="spark"><polyline points="${xy.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#3ddc97" stroke-width="3"/>${xy.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#3ddc97"/>`).join('')}</svg>
+ <div class="mut">Aktuell ${fmt(pts[pts.length-1])} kg · Bestwert ${fmt(mx)} kg · seit Start ${df>0?'+':''}${fmt(df)} kg (${pts.length} Einträge)</div></div>`}
 function lastWeight(name){
  for(let i=S.sessions.length-1;i>=0;i--){const e=S.sessions[i].entries.find(e=>e.name===name&&e.weight!=='' &&e.weight!=null);if(e)return e.weight}
  return '';}
@@ -30,11 +59,13 @@ function render(){
  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('act',b.dataset.v===view||(view==='workout'&&b.dataset.v==='home')||(view==='edit'&&b.dataset.v==='plans')));
  ({home:rHome,workout:rWorkout,history:rHistory,plans:rPlans,edit:rEdit,settings:rSettings})[view]();}
 function rHome(){
- const sg=suggested();
- app.innerHTML=`<h1>Training</h1>`+(S.draft?`<div class="card"><b>Laufendes Training</b><div class="mut">${esc(plan(S.draft.planId)?.title)}</div><button class="pri full" onclick="go('workout')">Fortsetzen</button></div>`:'')+
- `<p class="mut">Vorschlag für heute: <b>${esc(plan(sg)?.title||'-')}</b>. Du kannst jederzeit eine andere Einheit wählen.</p>`+
- S.plans.map(p=>`<div class="card ${p.id===sg?'sug':''}"><div class="row"><div><b>${esc(p.name)} · ${esc(p.title)}</b><div class="mut">${p.exercises.length} Übungen${p.id===sg?' · vorgeschlagen':''}</div></div><button class="fix pri" onclick="start('${p.id}')">Start</button></div></div>`).join('')+
- `<h2>Letzte Trainings</h2>`+(S.sessions.slice(-3).reverse().map(s=>`<div class="card"><b>${de(s.date)}</b> · ${esc(s.title)}</div>`).join('')||'<div class="mut">Noch keine Einträge.</div>');}
+ const sg=suggested(),st=streakInfo();
+ app.innerHTML=`<h1>Training</h1>
+ <div class="card"><div class="row"><div><div class="stat">🔥 ${st.streak}</div><div class="mut">Wochen-Streak</div></div><div style="text-align:right"><div class="stat">${st.cur}/${S.goal}</div><div class="mut">diese Woche</div></div></div></div>`+
+ (S.draft?`<div class="card"><b>Laufendes Training</b><div class="mut">${esc(plan(S.draft.planId)?.title)}</div><button class="pri full" onclick="go('workout')">Fortsetzen</button></div>`:'')+
+ `<p class="mut">Vorschlag für heute: <b>${esc(plan(sg)?.title||'-')}</b></p>`+
+ S.plans.map(p=>`<div class="card ${p.id===sg?'sug':''}"><div class="row"><div><b>${esc(p.name)} · ${esc(p.title)}</b><div class="mut">${p.exercises.length} Übungen${p.id===sg?' · vorgeschlagen':''}${p.optional?' · optional':''}</div></div><button class="fix pri" onclick="start('${p.id}')">Start</button></div></div>`).join('')+
+ `<h2>Kalender</h2>`+calHtml();}
 function start(pid){
  if(S.draft&&S.draft.planId!==pid&&!confirm('Das laufende Training verwerfen?'))return;
  if(!S.draft||S.draft.planId!==pid){const p=plan(pid);
@@ -66,7 +97,7 @@ function tick(){const el=$('#tm');if(!el){clearInterval(timer.iv);return}
  if(r>0)el.textContent=`${Math.floor(r/60)}:${String(r%60).padStart(2,'0')}`;
  else{if(timer.end){el.textContent='Los geht’s!';try{navigator.vibrate&&navigator.vibrate(300)}catch(e){}}else el.textContent='Pause';timer.end=0;clearInterval(timer.iv)}}
 function rHistory(){
- app.innerHTML=`<h1>Verlauf</h1>`+(S.sessions.slice().reverse().map(s=>`<div class="card"><div class="row"><div><b>${de(s.date)}</b><div class="mut">${esc(s.title)}</div></div><button class="fix dan" onclick="delS('${s.id}')">Löschen</button></div>
+ app.innerHTML=`<h1>Verlauf</h1>`+progHtml()+(S.sessions.slice().reverse().map(s=>`<div class="card"><div class="row"><div><b>${de(s.date)}</b><div class="mut">${esc(s.title)}</div></div><button class="fix dan" onclick="delS('${s.id}')">Löschen</button></div>
  <div style="margin-top:8px">${s.entries.filter(e=>e.done||e.weight).map(e=>`<div class="row"><span>${esc(e.name)}</span><span class="fix mut">${e.unit==='kg'&&e.weight!==''?fmt(e.weight)+' kg':(e.done?'✓':'')}</span></div>`).join('')}</div>${s.note?`<div class="mut" style="margin-top:8px">📝 ${esc(s.note)}</div>`:''}</div>`).join('')||'<div class="mut">Noch keine Trainings gespeichert.</div>');}
 function delS(id){if(confirm('Eintrag löschen?')){S.sessions=S.sessions.filter(s=>s.id!==id);save();render()}}
 function rPlans(){
@@ -74,7 +105,7 @@ function rPlans(){
  S.plans.map(p=>`<div class="card"><div class="row"><div><b>${esc(p.name)} · ${esc(p.title)}</b><div class="mut">${p.exercises.length} Übungen</div></div><button class="fix" onclick="editPlan='${p.id}';go('edit')">Bearbeiten</button></div></div>`).join('');}
 function rEdit(){
  const p=plan(editPlan);
- app.innerHTML=`<h1>Plan ${esc(p.name)} bearbeiten</h1><input type="text" value="${esc(p.title)}" onchange="plan(editPlan).title=this.value;save()" style="margin-bottom:12px">`+
+ app.innerHTML=`<h1>Plan ${esc(p.name)} bearbeiten</h1><input type="text" value="${esc(p.title)}" onchange="plan(editPlan).title=this.value;save()" style="margin-bottom:12px"><label class="row" style="margin-bottom:12px"><input type="checkbox" class="fix" style="width:24px;min-height:24px" ${p.optional?'checked':''} onchange="plan(editPlan).optional=this.checked;save()"><span>Optional (nicht im „Nächster Tag“-Vorschlag)</span></label>`+
  p.exercises.map((e,i)=>`<div class="card"><input type="text" value="${esc(e.name)}" onchange="upd(${i},'name',this.value)">
  <div class="row" style="margin-top:8px"><input type="number" inputmode="numeric" value="${e.sets}" onchange="upd(${i},'sets',+this.value)"><input type="text" value="${esc(e.reps)}" placeholder="Wdh." onchange="upd(${i},'reps',this.value)"><select onchange="upd(${i},'unit',this.value)"><option value="kg" ${e.unit==='kg'?'selected':''}>mit kg</option><option value="none" ${e.unit==='none'?'selected':''}>ohne kg</option></select></div>
  <div class="row" style="margin-top:8px"><button onclick="mv(${i},-1)">↑</button><button onclick="mv(${i},1)">↓</button><button class="dan" onclick="rm(${i})">Entfernen</button></div></div>`).join('')+
@@ -84,7 +115,7 @@ function mv(i,d){const a=plan(editPlan).exercises,j=i+d;if(j<0||j>=a.length)retu
 function rm(i){if(confirm('Übung entfernen?')){plan(editPlan).exercises.splice(i,1);save();render()}}
 function addEx(){plan(editPlan).exercises.push(ex('Neue Übung',3,'8-12'));save();render()}
 function rSettings(){
- app.innerHTML=`<h1>Daten</h1><div class="card"><b>Backup</b><div class="mut">Sichere deine Daten regelmäßig. Die Datei kannst du in iCloud/Dateien ablegen.</div><div style="height:8px"></div><button class="pri full" onclick="exp()">Als JSON exportieren</button><div style="height:8px"></div><button class="full" onclick="exportCsv()">Verlauf als CSV</button></div>
+ app.innerHTML=`<h1>Daten</h1><div class="card"><b>Wochenziel für den Streak</b><div class="mut">Trainings pro Woche (Mo–So), damit die Woche zählt.</div><select class="full" style="margin-top:8px" onchange="S.goal=+this.value;save()">${[1,2,3,4,5].map(n=>`<option value="${n}" ${S.goal===n?'selected':''}>${n}× pro Woche</option>`).join('')}</select></div><div class="card"><b>Backup</b><div class="mut">Sichere deine Daten regelmäßig. Die Datei kannst du in iCloud/Dateien ablegen.</div><div style="height:8px"></div><button class="pri full" onclick="exp()">Als JSON exportieren</button><div style="height:8px"></div><button class="full" onclick="exportCsv()">Verlauf als CSV</button></div>
  <div class="card"><b>Import</b><div class="mut">Ersetzt alle aktuellen Daten.</div><input type="file" accept=".json" onchange="imp(this.files[0])" style="margin-top:8px"></div>
  <div class="card"><b>Zurücksetzen</b><div style="height:8px"></div><button class="dan full" onclick="if(confirm('ALLES löschen?')){S=defaults();save();go('home')}">Alle Daten löschen</button></div>
  <p class="mut">${S.sessions.length} Trainings gespeichert.</p>`;}
